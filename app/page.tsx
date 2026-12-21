@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { TmdbItem } from "@/lib/tmdb";
 import { discoverTmdb, discoverTmdbGenre, searchTmdb, verifyTmdb } from "@/lib/tmdb-client";
 import { AnimeItem, discoverAnime, discoverAnimeGenre, searchAnime, verifyAnime } from "@/lib/anime-client";
+import { Banner300x250Ad, NativeBannerAd, SmartlinkBanner } from "@/components/AdSlots";
 
 type Result = (Omit<TmdbItem, "mediaType" | "posterPath" | "backdropPath"> | Omit<AnimeItem, "mediaType">) & {
   mediaType: "movie" | "tv" | "anime";
@@ -721,6 +722,7 @@ export default function Home() {
                           onSelect={openDetail}
                           onViewAll={rail.pageLoader ? () => openGrid(rail.title, rail.pageLoader!) : undefined}
                         />
+                        {idx === 1 && <NativeBannerAd />}
                         {idx === 3 && (
                           <section className="sRailSection">
                             <div className="sRailHead">
@@ -758,8 +760,10 @@ export default function Home() {
                             </div>
                           </section>
                         )}
+                        {idx === 6 && <Banner300x250Ad />}
                       </div>
                     ))}
+                  <SmartlinkBanner />
                 </div>
               )}
             </>

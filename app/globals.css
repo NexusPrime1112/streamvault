@@ -864,6 +864,63 @@ select {
   font-size: 14px;
 }
 
+.adSlotWrap {
+  width: 100%;
+  margin: 8px 0;
+  display: flex;
+  justify-content: center;
+  min-height: 60px;
+}
+
+.adBanner300 {
+  width: 300px;
+  min-height: 250px;
+  margin: 8px auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0b0b0e;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.smartlinkWrap {
+  display: flex;
+  justify-content: center;
+  margin: 4px 0 8px;
+}
+
+.smartlinkCard {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e5e7eb;
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 600;
+  transition: 0.18s;
+}
+
+.smartlinkCard:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+.smartlinkBadge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #d1d5db;
+}
+
 .playerShell {
   width: 100vw;
   height: 100vh;
