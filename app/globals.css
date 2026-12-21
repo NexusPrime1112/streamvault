@@ -26,6 +26,12 @@ button,input{font:inherit}.shell{max-width:1160px;margin:auto;padding:0 34px}.na
 .browseInfo{padding-top:10px;min-width:0}
 .loadMoreWrap{display:flex;justify-content:center;margin-top:24px}
 .loadMoreBtn{display:inline-flex;align-items:center;gap:10px;background:#131811;border:1px solid #39462d;color:var(--green2);padding:12px 22px;border-radius:9px;cursor:pointer;font:12px 'DM Mono';letter-spacing:.5px;transition:.18s}
+.watchNowBtn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--green);color:#111;border:0;border-radius:10px;padding:13px 24px;font:700 14px 'DM Sans';text-decoration:none;cursor:pointer;transition:.18s}
+.watchNowBtn:hover{background:var(--green2);transform:translateY(-1px)}
+.watchActionRow{margin-top:18px;display:flex;align-items:center;gap:12px}
+.playerShell{width:100vw;height:100vh;margin:0;padding:0;background:#000;overflow:hidden}
+.fullPlayerFrame{width:100%;height:100%;border:0;display:block;background:#000}
+.playerFallback{width:100%;height:100%;display:grid;place-items:center;color:#9da4ae;font:14px 'DM Sans'}
 .loadMoreBtn:hover:not(:disabled){background:#1c2417;border-color:#789d4a}
 .loadMoreBtn:disabled{opacity:.65;cursor:wait}
 .railsContainer{display:flex;flex-direction:column;gap:34px;margin-top:26px}

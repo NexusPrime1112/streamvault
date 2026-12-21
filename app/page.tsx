@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { TmdbItem as Result } from "@/lib/tmdb";
 import { BrowseCategory, MediaFilter, discoverTmdb, searchTmdb, verifyTmdb } from "@/lib/tmdb-client";
@@ -39,7 +40,6 @@ function HorizontalRow({
   title,
   items,
   ranked,
-  watchBase,
   selected,
   onSelect,
   onViewAll,
@@ -48,7 +48,6 @@ function HorizontalRow({
   title: string;
   items: Result[];
   ranked?: boolean;
-  watchBase: string;
   selected: Result | null;
   onSelect: (item: Result) => void;
   onViewAll?: () => void;
@@ -89,7 +88,6 @@ function HorizontalRow({
 
       <div className={`railTrack ${ranked ? "rankedTrack" : ""}`} ref={railRef}>
         {items.slice(0, ranked ? 10 : 20).map((r, idx) => {
-          const directUrl = `${watchBase.replace(/\/+$/, "")}/${r.mediaType}/${r.id}`;
           const isChosen = selected?.id === r.id && selected.mediaType === r.mediaType;
           return (
             <div key={`${title}-${r.mediaType}-${r.id}`} className={`railCardWrap ${ranked ? "isRanked" : ""}`}>
@@ -121,15 +119,14 @@ function HorizontalRow({
                     </div>
                   </div>
                 </button>
-                <a
+                <Link
                   className="watchDirectBtn"
-                  href={directUrl}
+                  href={`/watch?t=${r.mediaType}&i=${r.id}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  title={`Open ${directUrl} in new tab`}
                 >
-                  Watch ↗
-                </a>
+                  ▶ Watch
+                </Link>
               </div>
             </div>
           );
@@ -149,11 +146,6 @@ export default function Home() {
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState("");
   const [searched, setSearched] = useState(false);
-  const [watchBase, setWatchBase] = useState(
-    process.env.NEXT_PUBLIC_WATCH_BASE_URL || "https://vidly.pro"
-  );
-  const [copied, setCopied] = useState(false);
-  const [idCopied, setIdCopied] = useState(false);
 
   // Browse / Discovery state
   const [browseType, setBrowseType] = useState<MediaFilter>("all");
@@ -294,8 +286,6 @@ export default function Home() {
     setSelected(null);
     setVerified(null);
     setSearched(true);
-    setCopied(false);
-    setIdCopied(false);
     try {
       const data = await searchTmdb(q);
       setResults(data.results || []);
@@ -320,38 +310,14 @@ export default function Home() {
     setVerified(null);
     setVerifying(true);
     setError("");
-    setCopied(false);
-    setIdCopied(false);
     setTimeout(() => verifyRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
     try {
       const data = await verifyTmdb(item.id, item.mediaType);
       setVerified({ ...item, ...data });
     } catch (e: any) {
-      setError(e.message || "Verification failed.");
+      setError(e.message || "Could not load title details.");
     } finally {
       setVerifying(false);
-    }
-  }
-
-  const path = verified ? `${watchBase.replace(/\/+$/, "")}/${verified.mediaType}/${verified.id}` : "";
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(path);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    } catch {
-      setError("Clipboard access failed. Select and copy the URL manually.");
-    }
-  }
-
-  async function copyId() {
-    if (!verified) return;
-    try {
-      await navigator.clipboard.writeText(String(verified.id));
-      setIdCopied(true);
-      setTimeout(() => setIdCopied(false), 1800);
-    } catch {
-      setError("Clipboard access failed.");
     }
   }
 
@@ -465,15 +431,6 @@ export default function Home() {
 
       {selected && (
         <section className="verifySection" ref={verifyRef}>
-          <div className="sectionHead">
-            <div>
-              <div className="eyebrow">SELECTION REVIEW</div>
-              <h2>Verify your match</h2>
-            </div>
-            <span className="verifiedPill">
-              {verified ? "✓ TMDB VERIFIED" : verifying ? "VERIFYING…" : "SELECTED"}
-            </span>
-          </div>
           <div className="verifyCard">
             <div className="verifyPoster">
               {selected.posterPath ? <img src={img(selected.posterPath)} alt="" /> : <div className="noPoster">NO POSTER</div>}
@@ -482,49 +439,24 @@ export default function Home() {
               <h3>{verified?.title || selected.title}</h3>
               <div className="cardMeta">
                 {year(selected.date)} <span>·</span> {selected.mediaType === "movie" ? "Movie" : "TV show"}{" "}
-                <span>·</span> {selected.originalTitle || "Original title unavailable"}
+                <span>·</span> {selected.originalTitle || selected.title}
               </div>
               <p>{verified?.overview || selected.overview || "No synopsis available."}</p>
-              {verified && (
-                <div className="idLine">
-                  <span>OFFICIAL TMDB ID</span>
-                  <strong>{verified.id}</strong>
-                  <button onClick={copyId}>{idCopied ? "COPIED ✓" : "COPY ID"}</button>
-                </div>
-              )}
+              <div className="watchActionRow">
+                <Link
+                  className="watchNowBtn"
+                  href={`/watch?t=${selected.mediaType}&i=${selected.id}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  ▶ Watch Now
+                </Link>
+              </div>
             </div>
           </div>
-          {verified && (
-            <div className="urlPanel">
-              <div className="urlTop">
-                <div>
-                  <div className="eyebrow">YOUR GENERATED WATCH URL</div>
-                  <p>Open directly in a new tab or copy the URL.</p>
-                </div>
-                <span className="ready">READY</span>
-              </div>
-              <label className="baseLabel">
-                WATCH BASE URL
-                <input value={watchBase} onChange={(e) => setWatchBase(e.target.value)} />
-              </label>
-              <div className="generated">
-                <code>{path}</code>
-                <div className="urlActions">
-                  <button onClick={copy}>{copied ? "COPIED ✓" : "COPY URL"}</button>
-                  <a className="openUrlBtn" href={path} target="_blank" rel="noopener noreferrer">
-                    OPEN IN NEW TAB ↗
-                  </a>
-                </div>
-              </div>
-              <div className="smallNote">
-                This creates your own URL only. Playback requires a separate authorized streaming source connected to your
-                watch page.
-              </div>
-            </div>
-          )}
           {verifying && (
             <div className="verifyLoading">
-              <span className="spinner dark" /> Checking selected ID against TMDB…
+              <span className="spinner dark" /> Loading details…
             </div>
           )}
         </section>
@@ -572,50 +504,46 @@ export default function Home() {
             ) : (
               <>
                 <div className="browseGrid">
-                  {browseItems.map((r) => {
-                    const directUrl = `${watchBase.replace(/\/+$/, "")}/${r.mediaType}/${r.id}`;
-                    return (
-                      <div
-                        key={`${r.mediaType}-${r.id}`}
-                        className={`browseCard ${
-                          selected?.id === r.id && selected.mediaType === r.mediaType ? "chosen" : ""
-                        }`}
-                      >
-                        <button type="button" className="browseCardBtn" onClick={() => choose(r)}>
-                          <div className="browsePoster">
-                            {r.posterPath ? (
-                              <img src={img(r.posterPath, "w342")} alt={r.title} />
-                            ) : (
-                              <div className="noPoster">
-                                NO
-                                <br />
-                                POSTER
-                              </div>
-                            )}
-                            <span className="type">{r.mediaType === "movie" ? "MOVIE" : "TV"}</span>
-                            {typeof r.voteAverage === "number" && r.voteAverage > 0 && (
-                              <span className="rating">★ {r.voteAverage.toFixed(1)}</span>
-                            )}
-                          </div>
-                          <div className="browseInfo">
-                            <div className="cardTitle">{r.title}</div>
-                            <div className="cardMeta">
-                              {year(r.date)} <span>·</span> {r.language?.toUpperCase() || "—"}
+                  {browseItems.map((r) => (
+                    <div
+                      key={`${r.mediaType}-${r.id}`}
+                      className={`browseCard ${
+                        selected?.id === r.id && selected.mediaType === r.mediaType ? "chosen" : ""
+                      }`}
+                    >
+                      <button type="button" className="browseCardBtn" onClick={() => choose(r)}>
+                        <div className="browsePoster">
+                          {r.posterPath ? (
+                            <img src={img(r.posterPath, "w342")} alt={r.title} />
+                          ) : (
+                            <div className="noPoster">
+                              NO
+                              <br />
+                              POSTER
                             </div>
+                          )}
+                          <span className="type">{r.mediaType === "movie" ? "MOVIE" : "TV"}</span>
+                          {typeof r.voteAverage === "number" && r.voteAverage > 0 && (
+                            <span className="rating">★ {r.voteAverage.toFixed(1)}</span>
+                          )}
+                        </div>
+                        <div className="browseInfo">
+                          <div className="cardTitle">{r.title}</div>
+                          <div className="cardMeta">
+                            {year(r.date)} <span>·</span> {r.language?.toUpperCase() || "—"}
                           </div>
-                        </button>
-                        <a
-                          className="watchDirectBtn"
-                          href={directUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title={`Open ${directUrl} in new tab`}
-                        >
-                          Watch ↗
-                        </a>
-                      </div>
-                    );
-                  })}
+                        </div>
+                      </button>
+                      <Link
+                        className="watchDirectBtn"
+                        href={`/watch?t=${r.mediaType}&i=${r.id}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        ▶ Watch
+                      </Link>
+                    </div>
+                  ))}
                 </div>
 
                 {browsePage < browseTotalPages && (
@@ -642,7 +570,6 @@ export default function Home() {
               <HorizontalRow
                 title="For You"
                 items={forYouItems}
-                watchBase={watchBase}
                 selected={selected}
                 onSelect={choose}
                 actionSlot={
@@ -658,7 +585,6 @@ export default function Home() {
                   title={row.title}
                   items={feeds[row.id]}
                   ranked={row.ranked}
-                  watchBase={watchBase}
                   selected={selected}
                   onSelect={choose}
                   onViewAll={() => openViewAll(row.id)}
