@@ -2,19 +2,39 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { TmdbItem as Result } from "@/lib/tmdb";
+import { TmdbItem } from "@/lib/tmdb";
 import { BrowseCategory, MediaFilter, discoverTmdb, searchTmdb, verifyTmdb } from "@/lib/tmdb-client";
+import { AnimeCategory, AnimeItem, discoverAnime, searchAnime, verifyAnime } from "@/lib/anime-client";
 
-const ROWS: { id: BrowseCategory; title: string; ranked?: boolean }[] = [
+type Result = (Omit<TmdbItem, "mediaType" | "posterPath" | "backdropPath"> | Omit<AnimeItem, "mediaType">) & {
+  mediaType: "movie" | "tv" | "anime";
+  posterPath?: string | null;
+  backdropPath?: string | null;
+  posterUrl?: string | null;
+  language?: string;
+  popularity?: number;
+  episodes?: number | null;
+};
+
+type TabFilter = MediaFilter | "anime";
+
+const ROWS: { id: BrowseCategory; title: string; animeTitle?: string; ranked?: boolean }[] = [
   { id: "trending", title: "Trending Right Now", ranked: true },
-  { id: "popular", title: "Popular" },
-  { id: "top_rated", title: "Top Rated" },
-  { id: "now_playing", title: "Now Playing & On Air" },
-  { id: "upcoming", title: "Upcoming" }
+  { id: "popular", title: "Popular", animeTitle: "Popular Anime" },
+  { id: "top_rated", title: "Top Rated", animeTitle: "Top Rated Anime" },
+  { id: "now_playing", title: "Now Playing & On Air", animeTitle: "Currently Airing" },
+  { id: "upcoming", title: "Upcoming", animeTitle: "Upcoming Anime" }
 ];
 
-const img = (path: string | null, size = "w342") => (path ? `https://image.tmdb.org/t/p/${size}${path}` : "");
+const toAnimeCategory = (cat: BrowseCategory): AnimeCategory => (cat === "now_playing" ? "airing" : cat);
+
+const posterSrc = (item: Result, size = "w342") =>
+  item.posterUrl ? item.posterUrl : item.posterPath ? `https://image.tmdb.org/t/p/${size}${item.posterPath}` : "";
+
 const year = (date: string) => (date ? date.slice(0, 4) : "—");
+const typeBadge = (type: Result["mediaType"]) => (type === "movie" ? "MOVIE" : type === "anime" ? "ANIME" : "TV");
+const typeLabel = (type: Result["mediaType"]) => (type === "movie" ? "Movie" : type === "anime" ? "Anime" : "Series");
+
 const norm = (s: string) =>
   s
     .toLowerCase()
@@ -89,14 +109,15 @@ function HorizontalRow({
       <div className={`railTrack ${ranked ? "rankedTrack" : ""}`} ref={railRef}>
         {items.slice(0, ranked ? 10 : 20).map((r, idx) => {
           const isChosen = selected?.id === r.id && selected.mediaType === r.mediaType;
+          const imgUrl = posterSrc(r);
           return (
             <div key={`${title}-${r.mediaType}-${r.id}`} className={`railCardWrap ${ranked ? "isRanked" : ""}`}>
               {ranked && <span className="rankNumber">{idx + 1}</span>}
               <div className={`railCard ${isChosen ? "chosen" : ""}`}>
                 <button type="button" className="railCardBtn" onClick={() => onSelect(r)}>
                   <div className="railPoster">
-                    {r.posterPath ? (
-                      <img src={img(r.posterPath, "w342")} alt={r.title} loading="lazy" />
+                    {imgUrl ? (
+                      <img src={imgUrl} alt={r.title} loading="lazy" />
                     ) : (
                       <div className="noPoster">
                         NO
@@ -104,7 +125,7 @@ function HorizontalRow({
                         POSTER
                       </div>
                     )}
-                    <span className="type">{r.mediaType === "movie" ? "MOVIE" : "TV"}</span>
+                    <span className="type">{typeBadge(r.mediaType)}</span>
                   </div>
                   <div className="railInfo">
                     <div className="cardTitle">{r.title}</div>
@@ -115,7 +136,7 @@ function HorizontalRow({
                       <span>·</span>
                       <span>{year(r.date)}</span>
                       <span>·</span>
-                      <span>{r.mediaType === "movie" ? "Movie" : "Series"}</span>
+                      <span>{typeLabel(r.mediaType)}</span>
                     </div>
                   </div>
                 </button>
@@ -138,7 +159,7 @@ function HorizontalRow({
 
 export default function Home() {
   const [query, setQuery] = useState("");
-  const [kind, setKind] = useState<MediaFilter>("all");
+  const [kind, setKind] = useState<TabFilter>("all");
   const [results, setResults] = useState<Result[]>([]);
   const [selected, setSelected] = useState<Result | null>(null);
   const [verified, setVerified] = useState<Result | null>(null);
@@ -148,7 +169,7 @@ export default function Home() {
   const [searched, setSearched] = useState(false);
 
   // Browse / Discovery state
-  const [browseType, setBrowseType] = useState<MediaFilter>("all");
+  const [browseType, setBrowseType] = useState<TabFilter>("all");
   const [feeds, setFeeds] = useState<Record<BrowseCategory, Result[]>>({
     trending: [],
     popular: [],
@@ -169,7 +190,7 @@ export default function Home() {
 
   const verifyRef = useRef<HTMLElement | null>(null);
 
-  // Load all horizontal rows on mount / media type change
+  // Load all horizontal rows on mount / media tab change
   useEffect(() => {
     let active = true;
     async function loadAllRows() {
@@ -178,7 +199,10 @@ export default function Home() {
       try {
         const responses = await Promise.all(
           ROWS.map(async (row) => {
-            const data = await discoverTmdb(row.id, browseType, 1);
+            const data =
+              browseType === "anime"
+                ? await discoverAnime(toAnimeCategory(row.id), 1)
+                : await discoverTmdb(row.id, browseType, 1);
             return [row.id, data.results || []] as [BrowseCategory, Result[]];
           })
         );
@@ -186,7 +210,7 @@ export default function Home() {
         const nextFeeds = Object.fromEntries(responses) as Record<BrowseCategory, Result[]>;
         setFeeds(nextFeeds);
       } catch (e: any) {
-        if (active) setError(e.message || "Could not load TMDB catalog.");
+        if (active) setError(e.message || "Could not load catalog.");
       } finally {
         if (active) setFeedsLoading(false);
       }
@@ -197,7 +221,7 @@ export default function Home() {
     };
   }, [browseType]);
 
-  // Build "For You" curated mix from top_rated, popular, and now_playing without duplicates
+  // Build "For You" curated mix
   const forYouItems = useMemo(() => {
     const pool = [...feeds.top_rated.slice(0, 8), ...feeds.popular.slice(0, 8), ...feeds.now_playing.slice(0, 6)];
     const seen = new Set<string>();
@@ -217,7 +241,10 @@ export default function Home() {
     setBrowseLoading(true);
     setError("");
     try {
-      const data = await discoverTmdb(cat, browseType, 1);
+      const data =
+        browseType === "anime"
+          ? await discoverAnime(toAnimeCategory(cat), 1)
+          : await discoverTmdb(cat, browseType, 1);
       setBrowseItems(data.results || []);
       setBrowsePage(data.page || 1);
       setBrowseTotalPages(data.totalPages || 1);
@@ -229,7 +256,7 @@ export default function Home() {
     }
   }
 
-  // Reload expanded grid if user toggles All / Movies / TV shows while in View All
+  // Reload expanded grid if user switches All / Movies / TV shows / Anime while in View All
   useEffect(() => {
     if (expandedCategory) {
       openViewAll(expandedCategory);
@@ -242,7 +269,10 @@ export default function Home() {
     const nextPage = browsePage + 1;
     setBrowseLoadingMore(true);
     try {
-      const data = await discoverTmdb(expandedCategory, browseType, nextPage);
+      const data =
+        browseType === "anime"
+          ? await discoverAnime(toAnimeCategory(expandedCategory), nextPage)
+          : await discoverTmdb(expandedCategory, browseType, nextPage);
       setBrowseItems((prev) => {
         const seen = new Set(prev.map((p) => `${p.mediaType}-${p.id}`));
         const next = (data.results || []).filter((item: Result) => !seen.has(`${item.mediaType}-${item.id}`));
@@ -273,7 +303,7 @@ export default function Home() {
     [results, query, kind]
   );
 
-  async function search(e?: React.FormEvent, overrideQuery?: string) {
+  async function search(e?: React.FormEvent, overrideQuery?: string, forceKind?: TabFilter) {
     e?.preventDefault();
     const q = (overrideQuery ?? query).trim();
     if (overrideQuery !== undefined) setQuery(overrideQuery);
@@ -281,15 +311,28 @@ export default function Home() {
       setError("Enter at least 2 characters.");
       return;
     }
+    const activeTab = forceKind ?? (browseType === "anime" ? "anime" : kind);
+    if (browseType === "anime" && !forceKind) setKind("anime");
+
     setLoading(true);
     setError("");
     setSelected(null);
     setVerified(null);
     setSearched(true);
     try {
-      const data = await searchTmdb(q);
-      setResults(data.results || []);
-      if (!data.results?.length) setError("No movie or TV results found. Try another title or spelling.");
+      if (activeTab === "anime") {
+        const animeData = await searchAnime(q);
+        setResults(animeData.results || []);
+        if (!animeData.results?.length) setError("No anime results found. Try another title or spelling.");
+      } else {
+        const [tmdbData, animeData] = await Promise.all([
+          searchTmdb(q),
+          searchAnime(q).catch(() => ({ results: [] as AnimeItem[] }))
+        ]);
+        const combined: Result[] = [...(tmdbData.results || []), ...(animeData.results || [])];
+        setResults(combined);
+        if (!combined.length) setError("No movie, TV, or anime results found. Try another title or spelling.");
+      }
     } catch (e: any) {
       setResults([]);
       setError(e.message || "Search failed.");
@@ -312,8 +355,11 @@ export default function Home() {
     setError("");
     setTimeout(() => verifyRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
     try {
-      const data = await verifyTmdb(item.id, item.mediaType);
-      setVerified({ ...item, ...data });
+      const data =
+        item.mediaType === "anime"
+          ? await verifyAnime(item.id)
+          : await verifyTmdb(item.id, item.mediaType);
+      if (data) setVerified({ ...item, ...data });
     } catch (e: any) {
       setError(e.message || "Could not load title details.");
     } finally {
@@ -337,7 +383,7 @@ export default function Home() {
 
       <section className="hero">
         <div className="eyebrow">
-          <span className="pulse" /> CURATED CINEMA &amp; SERIES
+          <span className="pulse" /> CURATED CINEMA, SERIES &amp; ANIME
         </div>
         <h1>
           Stream what <em>moves you.</em>
@@ -345,8 +391,8 @@ export default function Home() {
           Every title, ready to play.
         </h1>
         <p className="sub">
-          Explore trending releases, top-rated series, and personalized picks—or search any title to jump straight into
-          instant playback.
+          Explore trending releases, top-rated series, and anime—or search any title to jump straight into instant
+          playback.
         </p>
         <form className="searchBox" onSubmit={(e) => search(e)}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -356,15 +402,15 @@ export default function Home() {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search movies, series, or classics..."
+            placeholder="Search movies, series, or anime..."
             autoFocus
           />
           <button disabled={loading}>{loading ? <span className="spinner" /> : "Search catalog"} <span>↗</span></button>
         </form>
         <div className="searchHint">
-          TRY <button onClick={() => search(undefined, "Avengers: Doomsday")}>Avengers: Doomsday</button>
-          <button onClick={() => search(undefined, "The Office")}>The Office</button>
-          <button onClick={() => search(undefined, "Dune")}>Dune</button>
+          TRY <button onClick={() => search(undefined, "Dune", "all")}>Dune</button>
+          <button onClick={() => search(undefined, "The Office", "all")}>The Office</button>
+          <button onClick={() => { setKind("anime"); search(undefined, "Naruto", "anime"); }}>Naruto</button>
         </div>
       </section>
 
@@ -393,38 +439,44 @@ export default function Home() {
                 <button className={kind === "tv" ? "active" : ""} onClick={() => setKind("tv")}>
                   TV shows
                 </button>
+                <button className={kind === "anime" ? "active" : ""} onClick={() => setKind("anime")}>
+                  Anime
+                </button>
               </div>
             </div>
           </div>
-          <p className="helper">Ranked by title similarity. Select a result to verify its official TMDB record.</p>
+          <p className="helper">Select a title to view details or start streaming.</p>
           <div className="resultGrid">
-            {sorted.map((r) => (
-              <button
-                key={`${r.mediaType}-${r.id}`}
-                className={`resultCard ${
-                  selected?.id === r.id && selected.mediaType === r.mediaType ? "chosen" : ""
-                }`}
-                onClick={() => choose(r)}
-              >
-                <div className="poster">
-                  {r.posterPath ? <img src={img(r.posterPath)} alt="" /> : <div className="noPoster">NO<br />POSTER</div>}
-                  <span className="type">{r.mediaType === "movie" ? "MOVIE" : "TV"}</span>
-                </div>
-                <div className="cardInfo">
-                  <div className="cardTitle">{r.title}</div>
-                  <div className="cardMeta">
-                    {year(r.date)} <span>·</span> {r.language?.toUpperCase() || "—"}
+            {sorted.map((r) => {
+              const imgUrl = posterSrc(r);
+              return (
+                <button
+                  key={`${r.mediaType}-${r.id}`}
+                  className={`resultCard ${
+                    selected?.id === r.id && selected.mediaType === r.mediaType ? "chosen" : ""
+                  }`}
+                  onClick={() => choose(r)}
+                >
+                  <div className="poster">
+                    {imgUrl ? <img src={imgUrl} alt="" /> : <div className="noPoster">NO<br />POSTER</div>}
+                    <span className="type">{typeBadge(r.mediaType)}</span>
                   </div>
-                  <div className="matchLine">
-                    <span className="matchBar">
-                      <i style={{ width: `${Math.max(8, score(query, r))}%` }} />
-                    </span>
-                    <span>{score(query, r)}% match</span>
+                  <div className="cardInfo">
+                    <div className="cardTitle">{r.title}</div>
+                    <div className="cardMeta">
+                      {year(r.date)} <span>·</span> {typeLabel(r.mediaType)}
+                    </div>
+                    <div className="matchLine">
+                      <span className="matchBar">
+                        <i style={{ width: `${Math.max(8, score(query, r))}%` }} />
+                      </span>
+                      <span>{score(query, r)}% match</span>
+                    </div>
                   </div>
-                </div>
-                <span className="cardArrow">↗</span>
-              </button>
-            ))}
+                  <span className="cardArrow">↗</span>
+                </button>
+              );
+            })}
           </div>
         </section>
       )}
@@ -433,12 +485,16 @@ export default function Home() {
         <section className="verifySection" ref={verifyRef}>
           <div className="verifyCard">
             <div className="verifyPoster">
-              {selected.posterPath ? <img src={img(selected.posterPath)} alt="" /> : <div className="noPoster">NO POSTER</div>}
+              {posterSrc(selected) ? (
+                <img src={posterSrc(selected)} alt="" />
+              ) : (
+                <div className="noPoster">NO POSTER</div>
+              )}
             </div>
             <div className="verifyInfo">
               <h3>{verified?.title || selected.title}</h3>
               <div className="cardMeta">
-                {year(selected.date)} <span>·</span> {selected.mediaType === "movie" ? "Movie" : "TV show"}{" "}
+                {year(selected.date)} <span>·</span> {typeLabel(selected.mediaType)}{" "}
                 <span>·</span> {selected.originalTitle || selected.title}
               </div>
               <p>{verified?.overview || selected.overview || "No synopsis available."}</p>
@@ -466,11 +522,16 @@ export default function Home() {
         <section className="browseSection">
           <div className="sectionHead">
             <div>
-              <div className="eyebrow">DISCOVER & WATCH</div>
+              <div className="eyebrow">DISCOVER &amp; WATCH</div>
               <h2>
                 {expandedCategory
-                  ? ROWS.find((r) => r.id === expandedCategory)?.title
-                  : "Browse TMDB"}
+                  ? browseType === "anime"
+                    ? ROWS.find((r) => r.id === expandedCategory)?.animeTitle ||
+                      ROWS.find((r) => r.id === expandedCategory)?.title
+                    : ROWS.find((r) => r.id === expandedCategory)?.title
+                  : browseType === "anime"
+                  ? "Browse Anime"
+                  : "Browse Catalog"}
                 {expandedCategory && browseTotalResults > 0 && (
                   <span>{browseTotalResults.toLocaleString()}</span>
                 )}
@@ -492,6 +553,9 @@ export default function Home() {
                 <button className={browseType === "tv" ? "active" : ""} onClick={() => setBrowseType("tv")}>
                   TV shows
                 </button>
+                <button className={browseType === "anime" ? "active" : ""} onClick={() => setBrowseType("anime")}>
+                  Anime
+                </button>
               </div>
             </div>
           </div>
@@ -504,46 +568,49 @@ export default function Home() {
             ) : (
               <>
                 <div className="browseGrid">
-                  {browseItems.map((r) => (
-                    <div
-                      key={`${r.mediaType}-${r.id}`}
-                      className={`browseCard ${
-                        selected?.id === r.id && selected.mediaType === r.mediaType ? "chosen" : ""
-                      }`}
-                    >
-                      <button type="button" className="browseCardBtn" onClick={() => choose(r)}>
-                        <div className="browsePoster">
-                          {r.posterPath ? (
-                            <img src={img(r.posterPath, "w342")} alt={r.title} />
-                          ) : (
-                            <div className="noPoster">
-                              NO
-                              <br />
-                              POSTER
-                            </div>
-                          )}
-                          <span className="type">{r.mediaType === "movie" ? "MOVIE" : "TV"}</span>
-                          {typeof r.voteAverage === "number" && r.voteAverage > 0 && (
-                            <span className="rating">★ {r.voteAverage.toFixed(1)}</span>
-                          )}
-                        </div>
-                        <div className="browseInfo">
-                          <div className="cardTitle">{r.title}</div>
-                          <div className="cardMeta">
-                            {year(r.date)} <span>·</span> {r.language?.toUpperCase() || "—"}
-                          </div>
-                        </div>
-                      </button>
-                      <Link
-                        className="watchDirectBtn"
-                        href={`/watch?t=${r.mediaType}&i=${r.id}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                  {browseItems.map((r) => {
+                    const imgUrl = posterSrc(r);
+                    return (
+                      <div
+                        key={`${r.mediaType}-${r.id}`}
+                        className={`browseCard ${
+                          selected?.id === r.id && selected.mediaType === r.mediaType ? "chosen" : ""
+                        }`}
                       >
-                        ▶ Watch
-                      </Link>
-                    </div>
-                  ))}
+                        <button type="button" className="browseCardBtn" onClick={() => choose(r)}>
+                          <div className="browsePoster">
+                            {imgUrl ? (
+                              <img src={imgUrl} alt={r.title} />
+                            ) : (
+                              <div className="noPoster">
+                                NO
+                                <br />
+                                POSTER
+                              </div>
+                            )}
+                            <span className="type">{typeBadge(r.mediaType)}</span>
+                            {typeof r.voteAverage === "number" && r.voteAverage > 0 && (
+                              <span className="rating">★ {r.voteAverage.toFixed(1)}</span>
+                            )}
+                          </div>
+                          <div className="browseInfo">
+                            <div className="cardTitle">{r.title}</div>
+                            <div className="cardMeta">
+                              {year(r.date)} <span>·</span> {typeLabel(r.mediaType)}
+                            </div>
+                          </div>
+                        </button>
+                        <Link
+                          className="watchDirectBtn"
+                          href={`/watch?t=${r.mediaType}&i=${r.id}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          ▶ Watch
+                        </Link>
+                      </div>
+                    );
+                  })}
                 </div>
 
                 {browsePage < browseTotalPages && (
@@ -563,7 +630,7 @@ export default function Home() {
             )
           ) : feedsLoading ? (
             <div className="verifyLoading">
-              <span className="spinner dark" /> Loading For You, Trending, Popular & Top Rated feeds from TMDB…
+              <span className="spinner dark" /> Loading For You, Trending, Popular &amp; Top Rated feeds…
             </div>
           ) : (
             <div className="railsContainer">
@@ -582,7 +649,7 @@ export default function Home() {
               {ROWS.map((row) => (
                 <HorizontalRow
                   key={row.id}
-                  title={row.title}
+                  title={browseType === "anime" ? row.animeTitle || row.title : row.title}
                   items={feeds[row.id]}
                   ranked={row.ranked}
                   selected={selected}
@@ -599,8 +666,8 @@ export default function Home() {
         <div className="footerBrand">
           STREAMVAULT<span>.</span>
         </div>
-        <p>Curated cinema and television discovery.</p>
-        <div className="tmdbNotice">Metadata powered by TMDB.</div>
+        <p>Curated cinema, television, and anime discovery.</p>
+        <div className="tmdbNotice">Metadata powered by TMDB &amp; MyAnimeList.</div>
         <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer">
           THE MOVIE DATABASE ↗
         </a>
