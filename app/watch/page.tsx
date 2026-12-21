@@ -18,12 +18,29 @@ function PlayerFrame() {
 
   const isValid = (type === "movie" || type === "tv" || type === "anime") && !!id && /^\d+$/.test(id);
 
-  // Block any script-triggered popup windows on the host page
+  // Guard host page against popups, focus-stealing popunders, and silent top-level redirects
   useEffect(() => {
     const originalOpen = window.open;
     window.open = () => null;
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+
+    const handleBlur = () => {
+      setTimeout(() => {
+        window.focus();
+      }, 50);
+    };
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    window.addEventListener("blur", handleBlur);
+
     return () => {
       window.open = originalOpen;
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      window.removeEventListener("blur", handleBlur);
     };
   }, []);
 
