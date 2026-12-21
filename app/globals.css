@@ -30,7 +30,14 @@ button,input{font:inherit}.shell{max-width:1160px;margin:auto;padding:0 34px}.na
 .watchNowBtn:hover{background:var(--green2);transform:translateY(-1px)}
 .watchActionRow{margin-top:18px;display:flex;align-items:center;gap:12px}
 .playerShell{width:100vw;height:100vh;margin:0;padding:0;background:#000;overflow:hidden}
-.fullPlayerFrame{width:100%;height:100%;border:0;display:block;background:#000}
+.playerWrap{width:100%;height:100%;display:flex;flex-direction:column}
+.tvBar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 18px;background:#0d0f12;border-bottom:1px solid #222730;font:13px 'DM Sans';color:var(--text);flex-shrink:0}
+.tvBarTitle{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tvControls{display:flex;align-items:center;gap:12px;flex-shrink:0}
+.tvControls label{display:flex;align-items:center;gap:6px;font:12px 'DM Mono';color:#9aa2ae}
+.tvControls select,.tvControls input{background:#15181e;border:1px solid #2d333d;color:var(--text);border-radius:6px;padding:5px 8px;font:12px 'DM Mono';outline:none}
+.tvControls input{width:64px}
+.fullPlayerFrame{width:100%;flex:1;min-height:0;border:0;display:block;background:#000}
 .playerFallback{width:100%;height:100%;display:grid;place-items:center;color:#9da4ae;font:14px 'DM Sans'}
 .loadMoreBtn:hover:not(:disabled){background:#1c2417;border-color:#789d4a}
 .loadMoreBtn:disabled{opacity:.65;cursor:wait}
