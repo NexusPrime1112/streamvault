@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { TmdbItem } from "@/lib/tmdb";
-import { BrowseCategory, MediaFilter, discoverTmdb, searchTmdb, verifyTmdb } from "@/lib/tmdb-client";
-import { AnimeCategory, AnimeItem, discoverAnime, searchAnime, verifyAnime } from "@/lib/anime-client";
+import { discoverTmdb, discoverTmdbGenre, searchTmdb, verifyTmdb } from "@/lib/tmdb-client";
+import { AnimeItem, discoverAnime, discoverAnimeGenre, searchAnime, verifyAnime } from "@/lib/anime-client";
 
 type Result = (Omit<TmdbItem, "mediaType" | "posterPath" | "backdropPath"> | Omit<AnimeItem, "mediaType">) & {
   mediaType: "movie" | "tv" | "anime";
@@ -16,51 +16,82 @@ type Result = (Omit<TmdbItem, "mediaType" | "posterPath" | "backdropPath"> | Omi
   episodes?: number | null;
 };
 
-type TabFilter = MediaFilter | "anime";
+type TabFilter = "all" | "movie" | "tv" | "anime";
+type NavView = "home" | "categories" | "search";
 
-const ROWS: { id: BrowseCategory; title: string; animeTitle?: string; ranked?: boolean }[] = [
-  { id: "trending", title: "Trending Right Now", ranked: true },
-  { id: "popular", title: "Popular", animeTitle: "Popular Anime" },
-  { id: "top_rated", title: "Top Rated", animeTitle: "Top Rated Anime" },
-  { id: "now_playing", title: "Now Playing & On Air", animeTitle: "Currently Airing" },
-  { id: "upcoming", title: "Upcoming", animeTitle: "Upcoming Anime" }
+type RailDef = {
+  id: string;
+  title: string;
+  ranked?: boolean;
+  filterScope?: TabFilter[];
+  loader: () => Promise<{ results: Result[]; page: number; totalPages: number; totalResults: number }>;
+  pageLoader?: (page: number) => Promise<{ results: Result[]; page: number; totalPages: number; totalResults: number }>;
+};
+
+const GENRES: { id: string; label: string; color: string; type: "movie" | "tv" | "anime"; genreId?: number; animeGenre?: string }[] = [
+  { id: "romance", label: "Romance", color: "linear-gradient(135deg,#8d3b46,#3b151c)", type: "movie", genreId: 10749 },
+  { id: "drama", label: "Drama", color: "linear-gradient(135deg,#24585c,#0f2629)", type: "movie", genreId: 18 },
+  { id: "action", label: "Action", color: "linear-gradient(135deg,#6f421f,#2b1708)", type: "movie", genreId: 28 },
+  { id: "scifi", label: "Sci-Fi", color: "linear-gradient(135deg,#2c3b74,#111730)", type: "movie", genreId: 878 },
+  { id: "horror", label: "Horror", color: "linear-gradient(135deg,#5b1b29,#1e080d)", type: "movie", genreId: 27 },
+  { id: "comedy", label: "Comedy", color: "linear-gradient(135deg,#5c4c1b,#241d08)", type: "tv", genreId: 35 },
+  { id: "crime", label: "Crime & Thriller", color: "linear-gradient(135deg,#353b4a,#13161d)", type: "tv", genreId: 80 },
+  { id: "anime-action", label: "Action Anime", color: "linear-gradient(135deg,#4f2c6f,#1d0e2b)", type: "anime", animeGenre: "Action" }
 ];
-
-const toAnimeCategory = (cat: BrowseCategory): AnimeCategory => (cat === "now_playing" ? "airing" : cat);
 
 const posterSrc = (item: Result, size = "w342") =>
   item.posterUrl ? item.posterUrl : item.posterPath ? `https://image.tmdb.org/t/p/${size}${item.posterPath}` : "";
 
+const backdropSrc = (item: Result, size = "w1280") =>
+  item.backdropPath
+    ? `https://image.tmdb.org/t/p/${size}${item.backdropPath}`
+    : posterSrc(item, "w780");
+
 const year = (date: string) => (date ? date.slice(0, 4) : "—");
-const typeBadge = (type: Result["mediaType"]) => (type === "movie" ? "MOVIE" : type === "anime" ? "ANIME" : "TV");
 const typeLabel = (type: Result["mediaType"]) => (type === "movie" ? "Movie" : type === "anime" ? "Anime" : "Series");
 
-const norm = (s: string) =>
-  s
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-
-function score(query: string, item: Result) {
-  const q = norm(query),
-    title = norm(item.title),
-    original = norm(item.originalTitle || "");
-  if (q === title || q === original) return 100;
-  if (title.startsWith(q) || original.startsWith(q)) return 92;
-  if (title.includes(q) || original.includes(q)) return 86;
-  const a = new Set(q.split(" ")),
-    b = new Set((title + " " + original).split(" "));
-  const overlap = [...a].filter((x) => b.has(x)).length / Math.max(a.size, 1);
-  return Math.round(overlap * 75);
+function PosterCard({
+  item,
+  rank,
+  onSelect
+}: {
+  item: Result;
+  rank?: number;
+  onSelect: (item: Result) => void;
+}) {
+  const imgUrl = posterSrc(item);
+  return (
+    <div className={`sCardWrap ${rank ? "isRanked" : ""}`}>
+      {rank !== undefined && <span className="sRankNum">{rank}</span>}
+      <button type="button" className="sCard" onClick={() => onSelect(item)}>
+        <div className="sPoster">
+          {imgUrl ? (
+            <img src={imgUrl} alt={item.title} loading="lazy" />
+          ) : (
+            <div className="sNoPoster">{item.title}</div>
+          )}
+        </div>
+        <div className="sTitle">{item.title}</div>
+        <div className="sMeta">
+          {typeof item.voteAverage === "number" && item.voteAverage > 0 && (
+            <>
+              <span className="sStar">★ {item.voteAverage.toFixed(1)}</span>
+              <span>·</span>
+            </>
+          )}
+          <span>{year(item.date)}</span>
+          <span>·</span>
+          <span>{typeLabel(item.mediaType)}</span>
+        </div>
+      </button>
+    </div>
+  );
 }
 
-function HorizontalRow({
+function StreamRail({
   title,
   items,
   ranked,
-  selected,
   onSelect,
   onViewAll,
   actionSlot
@@ -68,610 +99,780 @@ function HorizontalRow({
   title: string;
   items: Result[];
   ranked?: boolean;
-  selected: Result | null;
   onSelect: (item: Result) => void;
   onViewAll?: () => void;
   actionSlot?: React.ReactNode;
 }) {
   const railRef = useRef<HTMLDivElement | null>(null);
 
-  function scrollRail(dir: -1 | 1) {
-    if (!railRef.current) return;
-    railRef.current.scrollBy({ left: dir * 560, behavior: "smooth" });
-  }
-
   if (!items.length) return null;
 
   return (
-    <div className="railSection">
-      <div className="railHead">
-        <div className="railTitleGroup">
-          <h3>{title}</h3>
+    <section className="sRailSection">
+      <div className="sRailHead">
+        <div className="sRailLeft">
+          <h2>{title}</h2>
           {actionSlot}
         </div>
-        <div className="railRight">
-          <div className="railArrows">
-            <button type="button" aria-label={`Scroll ${title} left`} onClick={() => scrollRail(-1)}>
+        <div className="sRailRight">
+          <div className="sArrows">
+            <button
+              type="button"
+              aria-label={`Scroll ${title} left`}
+              onClick={() => railRef.current?.scrollBy({ left: -600, behavior: "smooth" })}
+            >
               ‹
             </button>
-            <button type="button" aria-label={`Scroll ${title} right`} onClick={() => scrollRail(1)}>
+            <button
+              type="button"
+              aria-label={`Scroll ${title} right`}
+              onClick={() => railRef.current?.scrollBy({ left: 600, behavior: "smooth" })}
+            >
               ›
             </button>
           </div>
           {onViewAll && (
-            <button type="button" className="viewAllBtn" onClick={onViewAll}>
+            <button type="button" className="sViewAll" onClick={onViewAll}>
               View all →
             </button>
           )}
         </div>
       </div>
 
-      <div className={`railTrack ${ranked ? "rankedTrack" : ""}`} ref={railRef}>
-        {items.slice(0, ranked ? 10 : 20).map((r, idx) => {
-          const isChosen = selected?.id === r.id && selected.mediaType === r.mediaType;
-          const imgUrl = posterSrc(r);
-          return (
-            <div key={`${title}-${r.mediaType}-${r.id}`} className={`railCardWrap ${ranked ? "isRanked" : ""}`}>
-              {ranked && <span className="rankNumber">{idx + 1}</span>}
-              <div className={`railCard ${isChosen ? "chosen" : ""}`}>
-                <button type="button" className="railCardBtn" onClick={() => onSelect(r)}>
-                  <div className="railPoster">
-                    {imgUrl ? (
-                      <img src={imgUrl} alt={r.title} loading="lazy" />
-                    ) : (
-                      <div className="noPoster">
-                        NO
-                        <br />
-                        POSTER
-                      </div>
-                    )}
-                    <span className="type">{typeBadge(r.mediaType)}</span>
-                  </div>
-                  <div className="railInfo">
-                    <div className="cardTitle">{r.title}</div>
-                    <div className="railMeta">
-                      {typeof r.voteAverage === "number" && r.voteAverage > 0 && (
-                        <span className="railStar">★ {r.voteAverage.toFixed(1)}</span>
-                      )}
-                      <span>·</span>
-                      <span>{year(r.date)}</span>
-                      <span>·</span>
-                      <span>{typeLabel(r.mediaType)}</span>
-                    </div>
-                  </div>
-                </button>
-                <Link
-                  className="watchDirectBtn"
-                  href={`/watch?t=${r.mediaType}&i=${r.id}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  ▶ Watch
-                </Link>
-              </div>
-            </div>
-          );
-        })}
+      <div className={`sRailTrack ${ranked ? "isRankedTrack" : ""}`} ref={railRef}>
+        {items.slice(0, ranked ? 10 : 20).map((item, idx) => (
+          <PosterCard
+            key={`${title}-${item.mediaType}-${item.id}`}
+            item={item}
+            rank={ranked ? idx + 1 : undefined}
+            onSelect={onSelect}
+          />
+        ))}
       </div>
-    </div>
+    </section>
   );
 }
 
 export default function Home() {
+  const [navView, setNavView] = useState<NavView>("home");
+  const [activeTab, setActiveTab] = useState<TabFilter>("all");
+
+  // Search state
   const [query, setQuery] = useState("");
-  const [kind, setKind] = useState<TabFilter>("all");
-  const [results, setResults] = useState<Result[]>([]);
-  const [selected, setSelected] = useState<Result | null>(null);
-  const [verified, setVerified] = useState<Result | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [verifying, setVerifying] = useState(false);
+  const [searchFilter, setSearchFilter] = useState<TabFilter>("all");
+  const [searchResults, setSearchResults] = useState<Result[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Home feeds state
+  const [feeds, setFeeds] = useState<Record<string, Result[]>>({});
+  const [loadingFeeds, setLoadingFeeds] = useState(true);
   const [error, setError] = useState("");
-  const [searched, setSearched] = useState(false);
 
-  // Browse / Discovery state
-  const [browseType, setBrowseType] = useState<TabFilter>("all");
-  const [feeds, setFeeds] = useState<Record<BrowseCategory, Result[]>>({
-    trending: [],
-    popular: [],
-    top_rated: [],
-    now_playing: [],
-    upcoming: []
-  });
-  const [feedsLoading, setFeedsLoading] = useState(true);
+  // View All / Genre Grid state
+  const [gridView, setGridView] = useState<{
+    title: string;
+    items: Result[];
+    page: number;
+    totalPages: number;
+    loading: boolean;
+    loadingMore: boolean;
+    loader: (page: number) => Promise<{ results: Result[]; page: number; totalPages: number }>;
+  } | null>(null);
 
-  // Expanded "View all" grid state
-  const [expandedCategory, setExpandedCategory] = useState<BrowseCategory | null>(null);
-  const [browseItems, setBrowseItems] = useState<Result[]>([]);
-  const [browsePage, setBrowsePage] = useState(1);
-  const [browseTotalPages, setBrowseTotalPages] = useState(1);
-  const [browseTotalResults, setBrowseTotalResults] = useState(0);
-  const [browseLoading, setBrowseLoading] = useState(false);
-  const [browseLoadingMore, setBrowseLoadingMore] = useState(false);
+  // Detail Modal state
+  const [modalItem, setModalItem] = useState<Result | null>(null);
+  const [modalLoading, setModalLoading] = useState(false);
 
-  const verifyRef = useRef<HTMLElement | null>(null);
+  const railDefs: RailDef[] = useMemo(() => {
+    const scope = activeTab;
+    return [
+      {
+        id: "trending",
+        title: "Trending Right Now",
+        ranked: true,
+        loader: () =>
+          scope === "anime"
+            ? discoverAnime("trending", 1)
+            : discoverTmdb("trending", scope, 1),
+        pageLoader: (p) =>
+          scope === "anime"
+            ? discoverAnime("trending", p)
+            : discoverTmdb("trending", scope, p)
+      },
+      {
+        id: "new_movies",
+        title: "New Movies",
+        filterScope: ["all", "movie"],
+        loader: () => discoverTmdb("now_playing", "movie", 1),
+        pageLoader: (p) => discoverTmdb("now_playing", "movie", p)
+      },
+      {
+        id: "popular_tv",
+        title: "Popular TV Shows",
+        filterScope: ["all", "tv"],
+        loader: () => discoverTmdb("popular", "tv", 1),
+        pageLoader: (p) => discoverTmdb("popular", "tv", p)
+      },
+      {
+        id: "action_movies",
+        title: "Blockbuster Action Movies",
+        filterScope: ["all", "movie"],
+        loader: () => discoverTmdbGenre("movie", 28, 1),
+        pageLoader: (p) => discoverTmdbGenre("movie", 28, p)
+      },
+      {
+        id: "top_tv",
+        title: "Top Rated TV Shows",
+        filterScope: ["all", "tv"],
+        loader: () => discoverTmdb("top_rated", "tv", 1),
+        pageLoader: (p) => discoverTmdb("top_rated", "tv", p)
+      },
+      {
+        id: "top_movies",
+        title: "Top Rated Movies",
+        filterScope: ["all", "movie"],
+        loader: () => discoverTmdb("top_rated", "movie", 1),
+        pageLoader: (p) => discoverTmdb("top_rated", "movie", p)
+      },
+      {
+        id: "top_anime",
+        title: "Top Rated Anime",
+        filterScope: ["all", "anime"],
+        loader: () => discoverAnime("top_rated", 1),
+        pageLoader: (p) => discoverAnime("top_rated", p)
+      },
+      {
+        id: "horror",
+        title: "Spine-Chilling Horror",
+        filterScope: ["all", "movie"],
+        loader: () => discoverTmdbGenre("movie", 27, 1),
+        pageLoader: (p) => discoverTmdbGenre("movie", 27, p)
+      },
+      {
+        id: "crime_tv",
+        title: "Crime & Thriller Series",
+        filterScope: ["all", "tv"],
+        loader: () => discoverTmdbGenre("tv", 80, 1),
+        pageLoader: (p) => discoverTmdbGenre("tv", 80, p)
+      },
+      {
+        id: "scifi",
+        title: "Sci-Fi & Fantasy Movies",
+        filterScope: ["all", "movie"],
+        loader: () => discoverTmdbGenre("movie", 878, 1),
+        pageLoader: (p) => discoverTmdbGenre("movie", 878, p)
+      },
+      {
+        id: "action_anime",
+        title: "Action Anime",
+        filterScope: ["all", "anime"],
+        loader: () => discoverAnimeGenre("Action", 1),
+        pageLoader: (p) => discoverAnimeGenre("Action", p)
+      },
+      {
+        id: "airing_anime",
+        title: "Currently Airing Anime",
+        filterScope: ["anime"],
+        loader: () => discoverAnime("airing", 1),
+        pageLoader: (p) => discoverAnime("airing", p)
+      },
+      {
+        id: "romance",
+        title: "Heartwarming Romance",
+        filterScope: ["all", "movie"],
+        loader: () => discoverTmdbGenre("movie", 10749, 1),
+        pageLoader: (p) => discoverTmdbGenre("movie", 10749, p)
+      },
+      {
+        id: "comedy_tv",
+        title: "Binge-Worthy Comedy Series",
+        filterScope: ["all", "tv"],
+        loader: () => discoverTmdbGenre("tv", 35, 1),
+        pageLoader: (p) => discoverTmdbGenre("tv", 35, p)
+      }
+    ];
+  }, [activeTab]);
 
-  // Load all horizontal rows on mount / media tab change
   useEffect(() => {
     let active = true;
-    async function loadAllRows() {
-      setFeedsLoading(true);
+    async function loadRails() {
+      setLoadingFeeds(true);
       setError("");
+      const visibleRails = railDefs.filter((r) => !r.filterScope || r.filterScope.includes(activeTab));
       try {
-        const responses = await Promise.all(
-          ROWS.map(async (row) => {
-            const data =
-              browseType === "anime"
-                ? await discoverAnime(toAnimeCategory(row.id), 1)
-                : await discoverTmdb(row.id, browseType, 1);
-            return [row.id, data.results || []] as [BrowseCategory, Result[]];
+        const entries = await Promise.all(
+          visibleRails.map(async (rail) => {
+            try {
+              const data = await rail.loader();
+              return [rail.id, data.results || []] as [string, Result[]];
+            } catch {
+              return [rail.id, []] as [string, Result[]];
+            }
           })
         );
         if (!active) return;
-        const nextFeeds = Object.fromEntries(responses) as Record<BrowseCategory, Result[]>;
-        setFeeds(nextFeeds);
+        setFeeds(Object.fromEntries(entries));
       } catch (e: any) {
         if (active) setError(e.message || "Could not load catalog.");
       } finally {
-        if (active) setFeedsLoading(false);
+        if (active) setLoadingFeeds(false);
       }
     }
-    loadAllRows();
+    loadRails();
     return () => {
       active = false;
     };
-  }, [browseType]);
+  }, [railDefs, activeTab]);
 
-  // Build "For You" curated mix
   const forYouItems = useMemo(() => {
-    const pool = [...feeds.top_rated.slice(0, 8), ...feeds.popular.slice(0, 8), ...feeds.now_playing.slice(0, 6)];
+    const pool = [
+      ...(feeds.top_movies || []).slice(0, 6),
+      ...(feeds.popular_tv || []).slice(0, 6),
+      ...(feeds.new_movies || []).slice(0, 6),
+      ...(feeds.top_anime || []).slice(0, 6)
+    ];
     const seen = new Set<string>();
     const unique: Result[] = [];
     for (const item of pool) {
-      const key = `${item.mediaType}-${item.id}`;
-      if (!seen.has(key)) {
-        seen.add(key);
+      const k = `${item.mediaType}-${item.id}`;
+      if (!seen.has(k)) {
+        seen.add(k);
         unique.push(item);
       }
     }
     return unique;
   }, [feeds]);
 
-  async function openViewAll(cat: BrowseCategory) {
-    setExpandedCategory(cat);
-    setBrowseLoading(true);
-    setError("");
-    try {
-      const data =
-        browseType === "anime"
-          ? await discoverAnime(toAnimeCategory(cat), 1)
-          : await discoverTmdb(cat, browseType, 1);
-      setBrowseItems(data.results || []);
-      setBrowsePage(data.page || 1);
-      setBrowseTotalPages(data.totalPages || 1);
-      setBrowseTotalResults(data.totalResults || 0);
-    } catch (e: any) {
-      setError(e.message || "Could not load category.");
-    } finally {
-      setBrowseLoading(false);
-    }
-  }
+  const heroItem = useMemo(() => {
+    const list = feeds.trending || [];
+    return list.find((i) => i.backdropPath) || list[0] || null;
+  }, [feeds]);
 
-  // Reload expanded grid if user switches All / Movies / TV shows / Anime while in View All
-  useEffect(() => {
-    if (expandedCategory) {
-      openViewAll(expandedCategory);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [browseType]);
-
-  async function loadMoreBrowse() {
-    if (!expandedCategory || browseLoadingMore || browsePage >= browseTotalPages) return;
-    const nextPage = browsePage + 1;
-    setBrowseLoadingMore(true);
+  async function openDetail(item: Result) {
+    setModalItem(item);
+    setModalLoading(true);
     try {
-      const data =
-        browseType === "anime"
-          ? await discoverAnime(toAnimeCategory(expandedCategory), nextPage)
-          : await discoverTmdb(expandedCategory, browseType, nextPage);
-      setBrowseItems((prev) => {
-        const seen = new Set(prev.map((p) => `${p.mediaType}-${p.id}`));
-        const next = (data.results || []).filter((item: Result) => !seen.has(`${item.mediaType}-${item.id}`));
-        return [...prev, ...next];
-      });
-      setBrowsePage(data.page || nextPage);
-      setBrowseTotalPages(data.totalPages || browseTotalPages);
-    } catch (e: any) {
-      setError(e.message || "Could not load more results.");
+      const full =
+        item.mediaType === "anime"
+          ? await verifyAnime(item.id)
+          : await verifyTmdb(item.id, item.mediaType);
+      if (full) setModalItem({ ...item, ...full });
+    } catch {
+      // keep initial item
     } finally {
-      setBrowseLoadingMore(false);
+      setModalLoading(false);
     }
   }
 
   function pickForMe() {
-    const pool = forYouItems.length ? forYouItems : feeds.trending;
+    const pool = forYouItems.length ? forYouItems : feeds.trending || [];
     if (!pool.length) return;
-    const randomItem = pool[Math.floor(Math.random() * pool.length)];
-    choose(randomItem);
+    openDetail(pool[Math.floor(Math.random() * pool.length)]);
   }
 
-  const sorted = useMemo(
-    () =>
-      [...results]
-        .filter((r) => kind === "all" || r.mediaType === kind)
-        .map((r) => ({ ...r, match: score(query, r) }))
-        .sort((a, b) => b.match - a.match || (b.popularity || 0) - (a.popularity || 0)),
-    [results, query, kind]
-  );
-
-  async function search(e?: React.FormEvent, overrideQuery?: string, forceKind?: TabFilter) {
-    e?.preventDefault();
-    const q = (overrideQuery ?? query).trim();
-    if (overrideQuery !== undefined) setQuery(overrideQuery);
-    if (q.length < 2) {
-      setError("Enter at least 2 characters.");
-      return;
-    }
-    const activeTab = forceKind ?? (browseType === "anime" ? "anime" : kind);
-    if (browseType === "anime" && !forceKind) setKind("anime");
-
-    setLoading(true);
-    setError("");
-    setSelected(null);
-    setVerified(null);
-    setSearched(true);
+  async function openGrid(
+    title: string,
+    loader: (page: number) => Promise<{ results: Result[]; page: number; totalPages: number }>
+  ) {
+    setNavView("home");
+    setGridView({ title, items: [], page: 1, totalPages: 1, loading: true, loadingMore: false, loader });
     try {
-      if (activeTab === "anime") {
-        const animeData = await searchAnime(q);
-        setResults(animeData.results || []);
-        if (!animeData.results?.length) setError("No anime results found. Try another title or spelling.");
-      } else {
-        const [tmdbData, animeData] = await Promise.all([
-          searchTmdb(q),
-          searchAnime(q).catch(() => ({ results: [] as AnimeItem[] }))
-        ]);
-        const combined: Result[] = [...(tmdbData.results || []), ...(animeData.results || [])];
-        setResults(combined);
-        if (!combined.length) setError("No movie, TV, or anime results found. Try another title or spelling.");
-      }
+      const data = await loader(1);
+      setGridView({
+        title,
+        items: data.results || [],
+        page: data.page || 1,
+        totalPages: data.totalPages || 1,
+        loading: false,
+        loadingMore: false,
+        loader
+      });
     } catch (e: any) {
-      setResults([]);
+      setError(e.message || "Failed to load titles.");
+      setGridView(null);
+    }
+  }
+
+  async function loadMoreGrid() {
+    if (!gridView || gridView.loadingMore || gridView.page >= gridView.totalPages) return;
+    const nextPage = gridView.page + 1;
+    setGridView({ ...gridView, loadingMore: true });
+    try {
+      const data = await gridView.loader(nextPage);
+      setGridView((prev) => {
+        if (!prev) return null;
+        const seen = new Set(prev.items.map((i) => `${i.mediaType}-${i.id}`));
+        const next = (data.results || []).filter((i) => !seen.has(`${i.mediaType}-${i.id}`));
+        return {
+          ...prev,
+          items: [...prev.items, ...next],
+          page: data.page || nextPage,
+          totalPages: data.totalPages || prev.totalPages,
+          loadingMore: false
+        };
+      });
+    } catch {
+      setGridView((prev) => (prev ? { ...prev, loadingMore: false } : null));
+    }
+  }
+
+  async function runSearch(e?: React.FormEvent, customQuery?: string) {
+    e?.preventDefault();
+    const q = (customQuery ?? query).trim();
+    if (q.length < 2) return;
+    setSearching(true);
+    setHasSearched(true);
+    setError("");
+    try {
+      const [tmdbRes, animeRes] = await Promise.all([
+        searchTmdb(q).catch(() => ({ results: [] as TmdbItem[] })),
+        searchAnime(q).catch(() => ({ results: [] as AnimeItem[] }))
+      ]);
+      const combined: Result[] = [...(tmdbRes.results || []), ...(animeRes.results || [])];
+      setSearchResults(combined);
+    } catch (e: any) {
       setError(e.message || "Search failed.");
     } finally {
-      setLoading(false);
+      setSearching(false);
     }
   }
 
-  function clearSearch() {
-    setQuery("");
-    setSearched(false);
-    setResults([]);
-    setError("");
-  }
-
-  async function choose(item: Result) {
-    setSelected(item);
-    setVerified(null);
-    setVerifying(true);
-    setError("");
-    setTimeout(() => verifyRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
-    try {
-      const data =
-        item.mediaType === "anime"
-          ? await verifyAnime(item.id)
-          : await verifyTmdb(item.id, item.mediaType);
-      if (data) setVerified({ ...item, ...data });
-    } catch (e: any) {
-      setError(e.message || "Could not load title details.");
-    } finally {
-      setVerifying(false);
-    }
-  }
+  const filteredSearch = useMemo(
+    () => searchResults.filter((r) => searchFilter === "all" || r.mediaType === searchFilter),
+    [searchResults, searchFilter]
+  );
 
   return (
-    <main className="shell">
-      <nav className="nav">
-        <div className="brand">
-          <span className="brandIcon">S</span>
-          <span>
-            STREAMVAULT<span className="brandDot">.</span>
-          </span>
-        </div>
-        <span className="navTag">
-          STREAMING CATALOG <i />
-        </span>
-      </nav>
+    <div className="appRoot">
+      {/* Top Bar */}
+      <header className="topBar">
+        <button
+          type="button"
+          className="brandBtn"
+          onClick={() => {
+            setNavView("home");
+            setGridView(null);
+          }}
+        >
+          <span className="brandMark">✦</span>
+          <span>STREAMVAULT</span>
+        </button>
 
-      <section className="hero">
-        <div className="eyebrow">
-          <span className="pulse" /> CURATED CINEMA, SERIES &amp; ANIME
+        <div className="topScopePills">
+          {(
+            [
+              ["all", "All"],
+              ["movie", "Movies"],
+              ["tv", "TV"],
+              ["anime", "Anime"]
+            ] as [TabFilter, string][]
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={activeTab === id && navView === "home" && !gridView ? "active" : ""}
+              onClick={() => {
+                setActiveTab(id);
+                setGridView(null);
+                setNavView("home");
+              }}
+            >
+              {label}
+            </button>
+          ))}
         </div>
-        <h1>
-          Stream what <em>moves you.</em>
-          <br />
-          Every title, ready to play.
-        </h1>
-        <p className="sub">
-          Explore trending releases, top-rated series, and anime—or search any title to jump straight into instant
-          playback.
-        </p>
-        <form className="searchBox" onSubmit={(e) => search(e)}>
+
+        <button
+          type="button"
+          className="topSearchBtn"
+          aria-label="Search"
+          onClick={() => {
+            setNavView("search");
+            setTimeout(() => searchInputRef.current?.focus(), 60);
+          }}
+        >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="11" cy="11" r="7" />
             <path d="m16 16 4 4" />
           </svg>
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search movies, series, or anime..."
-            autoFocus
-          />
-          <button disabled={loading}>{loading ? <span className="spinner" /> : "Search catalog"} <span>↗</span></button>
-        </form>
-        <div className="searchHint">
-          TRY <button onClick={() => search(undefined, "Dune", "all")}>Dune</button>
-          <button onClick={() => search(undefined, "The Office", "all")}>The Office</button>
-          <button onClick={() => { setKind("anime"); search(undefined, "Naruto", "anime"); }}>Naruto</button>
-        </div>
-      </section>
+        </button>
+      </header>
 
-      {error && <div className="error">{error}</div>}
-
-      {searched && (
-        <section className="resultsSection">
-          <div className="sectionHead">
-            <div>
-              <div className="eyebrow">SEARCH DISCOVERY</div>
-              <h2>
-                Matching results <span>{sorted.length}</span>
-              </h2>
-            </div>
-            <div className="headActions">
-              <button type="button" className="ghostBtn" onClick={clearSearch}>
-                ← Back to Browse
+      {/* SEARCH VIEW */}
+      {navView === "search" && (
+        <main className="viewContainer searchPage">
+          <form className="streamSearchBar" onSubmit={(e) => runSearch(e)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m16 16 4 4" />
+            </svg>
+            <input
+              ref={searchInputRef}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search movies, TV shows, anime..."
+              autoFocus
+            />
+            {query && (
+              <button
+                type="button"
+                className="clearInputBtn"
+                onClick={() => {
+                  setQuery("");
+                  setSearchResults([]);
+                  setHasSearched(false);
+                }}
+              >
+                ✕
               </button>
-              <div className="filters">
-                <button className={kind === "all" ? "active" : ""} onClick={() => setKind("all")}>
-                  All
-                </button>
-                <button className={kind === "movie" ? "active" : ""} onClick={() => setKind("movie")}>
-                  Movies
-                </button>
-                <button className={kind === "tv" ? "active" : ""} onClick={() => setKind("tv")}>
-                  TV shows
-                </button>
-                <button className={kind === "anime" ? "active" : ""} onClick={() => setKind("anime")}>
-                  Anime
-                </button>
-              </div>
-            </div>
-          </div>
-          <p className="helper">Select a title to view details or start streaming.</p>
-          <div className="resultGrid">
-            {sorted.map((r) => {
-              const imgUrl = posterSrc(r);
-              return (
-                <button
-                  key={`${r.mediaType}-${r.id}`}
-                  className={`resultCard ${
-                    selected?.id === r.id && selected.mediaType === r.mediaType ? "chosen" : ""
-                  }`}
-                  onClick={() => choose(r)}
-                >
-                  <div className="poster">
-                    {imgUrl ? <img src={imgUrl} alt="" /> : <div className="noPoster">NO<br />POSTER</div>}
-                    <span className="type">{typeBadge(r.mediaType)}</span>
-                  </div>
-                  <div className="cardInfo">
-                    <div className="cardTitle">{r.title}</div>
-                    <div className="cardMeta">
-                      {year(r.date)} <span>·</span> {typeLabel(r.mediaType)}
-                    </div>
-                    <div className="matchLine">
-                      <span className="matchBar">
-                        <i style={{ width: `${Math.max(8, score(query, r))}%` }} />
-                      </span>
-                      <span>{score(query, r)}% match</span>
-                    </div>
-                  </div>
-                  <span className="cardArrow">↗</span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
+            )}
+          </form>
 
-      {selected && (
-        <section className="verifySection" ref={verifyRef}>
-          <div className="verifyCard">
-            <div className="verifyPoster">
-              {posterSrc(selected) ? (
-                <img src={posterSrc(selected)} alt="" />
-              ) : (
-                <div className="noPoster">NO POSTER</div>
-              )}
-            </div>
-            <div className="verifyInfo">
-              <h3>{verified?.title || selected.title}</h3>
-              <div className="cardMeta">
-                {year(selected.date)} <span>·</span> {typeLabel(selected.mediaType)}{" "}
-                <span>·</span> {selected.originalTitle || selected.title}
-              </div>
-              <p>{verified?.overview || selected.overview || "No synopsis available."}</p>
-              <div className="watchActionRow">
-                <Link
-                  className="watchNowBtn"
-                  href={`/watch?t=${selected.mediaType}&i=${selected.id}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  ▶ Watch Now
-                </Link>
-              </div>
-            </div>
+          <div className="filterStrip">
+            {(
+              [
+                ["all", "All"],
+                ["movie", "Movies"],
+                ["tv", "TV Shows"],
+                ["anime", "Anime"]
+              ] as [TabFilter, string][]
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={searchFilter === id ? "active" : ""}
+                onClick={() => setSearchFilter(id)}
+              >
+                {label}
+              </button>
+            ))}
           </div>
-          {verifying && (
-            <div className="verifyLoading">
-              <span className="spinner dark" /> Loading details…
+
+          {searching ? (
+            <div className="centerLoader">
+              <span className="sSpinner" /> Searching catalog…
+            </div>
+          ) : hasSearched ? (
+            <>
+              <h2 className="resultsTitle">Results for &ldquo;{query}&rdquo;</h2>
+              {filteredSearch.length ? (
+                <div className="posterGrid">
+                  {filteredSearch.map((item) => (
+                    <PosterCard key={`s-${item.mediaType}-${item.id}`} item={item} onSelect={openDetail} />
+                  ))}
+                </div>
+              ) : (
+                <p className="emptyMsg">No matching titles found. Try another search.</p>
+              )}
+            </>
+          ) : (
+            <div className="searchEmpty">
+              <p>Try searching for:</p>
+              <div className="quickTryRow">
+                {["Dune", "The Office", "Naruto", "Avengers", "Breaking Bad"].map((term) => (
+                  <button
+                    key={term}
+                    type="button"
+                    onClick={() => {
+                      setQuery(term);
+                      runSearch(undefined, term);
+                    }}
+                  >
+                    {term}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
-        </section>
+        </main>
       )}
 
-      {!searched && (
-        <section className="browseSection">
-          <div className="sectionHead">
-            <div>
-              <div className="eyebrow">DISCOVER &amp; WATCH</div>
-              <h2>
-                {expandedCategory
-                  ? browseType === "anime"
-                    ? ROWS.find((r) => r.id === expandedCategory)?.animeTitle ||
-                      ROWS.find((r) => r.id === expandedCategory)?.title
-                    : ROWS.find((r) => r.id === expandedCategory)?.title
-                  : browseType === "anime"
-                  ? "Browse Anime"
-                  : "Browse Catalog"}
-                {expandedCategory && browseTotalResults > 0 && (
-                  <span>{browseTotalResults.toLocaleString()}</span>
-                )}
-              </h2>
-            </div>
-            <div className="headActions">
-              {expandedCategory && (
-                <button type="button" className="ghostBtn" onClick={() => setExpandedCategory(null)}>
-                  ← All Rows
-                </button>
-              )}
-              <div className="filters">
-                <button className={browseType === "all" ? "active" : ""} onClick={() => setBrowseType("all")}>
-                  All
-                </button>
-                <button className={browseType === "movie" ? "active" : ""} onClick={() => setBrowseType("movie")}>
-                  Movies
-                </button>
-                <button className={browseType === "tv" ? "active" : ""} onClick={() => setBrowseType("tv")}>
-                  TV shows
-                </button>
-                <button className={browseType === "anime" ? "active" : ""} onClick={() => setBrowseType("anime")}>
-                  Anime
-                </button>
-              </div>
-            </div>
+      {/* CATEGORIES / GENRES VIEW */}
+      {navView === "categories" && (
+        <main className="viewContainer">
+          <h1 className="pageTitle">Categories &amp; Genres</h1>
+          <div className="genreGrid">
+            {GENRES.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                className="genreTile"
+                style={{ background: g.color }}
+                onClick={() =>
+                  openGrid(g.label, (p) =>
+                    g.type === "anime"
+                      ? discoverAnimeGenre(g.animeGenre || "Action", p)
+                      : discoverTmdbGenre(g.type, g.genreId || 28, p)
+                  )
+                }
+              >
+                <span>{g.label}</span>
+              </button>
+            ))}
           </div>
+        </main>
+      )}
 
-          {expandedCategory ? (
-            browseLoading ? (
-              <div className="verifyLoading">
-                <span className="spinner dark" /> Loading full catalog…
+      {/* HOME / EXPANDED GRID VIEW */}
+      {navView === "home" && (
+        <main>
+          {gridView ? (
+            <div className="viewContainer">
+              <div className="gridHead">
+                <button type="button" className="backPill" onClick={() => setGridView(null)}>
+                  ← Back
+                </button>
+                <h1>{gridView.title}</h1>
               </div>
-            ) : (
-              <>
-                <div className="browseGrid">
-                  {browseItems.map((r) => {
-                    const imgUrl = posterSrc(r);
-                    return (
-                      <div
-                        key={`${r.mediaType}-${r.id}`}
-                        className={`browseCard ${
-                          selected?.id === r.id && selected.mediaType === r.mediaType ? "chosen" : ""
-                        }`}
-                      >
-                        <button type="button" className="browseCardBtn" onClick={() => choose(r)}>
-                          <div className="browsePoster">
-                            {imgUrl ? (
-                              <img src={imgUrl} alt={r.title} />
-                            ) : (
-                              <div className="noPoster">
-                                NO
-                                <br />
-                                POSTER
-                              </div>
-                            )}
-                            <span className="type">{typeBadge(r.mediaType)}</span>
-                            {typeof r.voteAverage === "number" && r.voteAverage > 0 && (
-                              <span className="rating">★ {r.voteAverage.toFixed(1)}</span>
-                            )}
-                          </div>
-                          <div className="browseInfo">
-                            <div className="cardTitle">{r.title}</div>
-                            <div className="cardMeta">
-                              {year(r.date)} <span>·</span> {typeLabel(r.mediaType)}
-                            </div>
-                          </div>
-                        </button>
-                        <Link
-                          className="watchDirectBtn"
-                          href={`/watch?t=${r.mediaType}&i=${r.id}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          ▶ Watch
-                        </Link>
-                      </div>
-                    );
-                  })}
+              {gridView.loading ? (
+                <div className="centerLoader">
+                  <span className="sSpinner" /> Loading titles…
                 </div>
-
-                {browsePage < browseTotalPages && (
-                  <div className="loadMoreWrap">
-                    <button className="loadMoreBtn" onClick={loadMoreBrowse} disabled={browseLoadingMore}>
-                      {browseLoadingMore ? (
-                        <>
-                          <span className="spinner dark" /> Loading more…
-                        </>
-                      ) : (
-                        `Load more (Page ${browsePage} of ${browseTotalPages})`
-                      )}
-                    </button>
+              ) : (
+                <>
+                  <div className="posterGrid">
+                    {gridView.items.map((item) => (
+                      <PosterCard key={`g-${item.mediaType}-${item.id}`} item={item} onSelect={openDetail} />
+                    ))}
                   </div>
-                )}
-              </>
-            )
-          ) : feedsLoading ? (
-            <div className="verifyLoading">
-              <span className="spinner dark" /> Loading For You, Trending, Popular &amp; Top Rated feeds…
+                  {gridView.page < gridView.totalPages && (
+                    <div className="loadMoreRow">
+                      <button
+                        type="button"
+                        className="loadMorePill"
+                        onClick={loadMoreGrid}
+                        disabled={gridView.loadingMore}
+                      >
+                        {gridView.loadingMore ? "Loading…" : "Load more"}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           ) : (
-            <div className="railsContainer">
-              <HorizontalRow
-                title="For You"
-                items={forYouItems}
-                selected={selected}
-                onSelect={choose}
-                actionSlot={
-                  <button type="button" className="pickForMeBtn" onClick={pickForMe}>
-                    ✦ Pick for me
-                  </button>
-                }
-              />
+            <>
+              {/* Full-Bleed Hero Banner */}
+              {heroItem && (
+                <section className="heroBanner">
+                  <img className="heroBg" src={backdropSrc(heroItem)} alt={heroItem.title} />
+                  <div className="heroScrim" />
+                  <div className="heroContent">
+                    <h1 className="heroTitle">{heroItem.title}</h1>
+                    <div className="heroMeta">
+                      {typeof heroItem.voteAverage === "number" && heroItem.voteAverage > 0 && (
+                        <>
+                          <span className="sStar">★ {heroItem.voteAverage.toFixed(1)}</span>
+                          <span>·</span>
+                        </>
+                      )}
+                      <span>{year(heroItem.date)}</span>
+                      <span>·</span>
+                      <span>{typeLabel(heroItem.mediaType)}</span>
+                    </div>
+                    <p className="heroOverview">{heroItem.overview || "Featured on StreamVault."}</p>
+                    <div className="heroButtons">
+                      <Link
+                        className="heroPlayBtn"
+                        href={`/watch?t=${heroItem.mediaType}&i=${heroItem.id}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Play ${heroItem.title}`}
+                      >
+                        ▶
+                      </Link>
+                      <button type="button" className="heroMoreBtn" onClick={() => openDetail(heroItem)}>
+                        ⓘ See More
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              )}
 
-              {ROWS.map((row) => (
-                <HorizontalRow
-                  key={row.id}
-                  title={browseType === "anime" ? row.animeTitle || row.title : row.title}
-                  items={feeds[row.id]}
-                  ranked={row.ranked}
-                  selected={selected}
-                  onSelect={choose}
-                  onViewAll={() => openViewAll(row.id)}
-                />
-              ))}
-            </div>
+              {error && <div className="streamError">{error}</div>}
+
+              {loadingFeeds ? (
+                <div className="centerLoader">
+                  <span className="sSpinner" /> Loading catalog…
+                </div>
+              ) : (
+                <div className="railsWrap">
+                  <StreamRail
+                    title="For You"
+                    items={forYouItems}
+                    onSelect={openDetail}
+                    actionSlot={
+                      <button type="button" className="pickPill" onClick={pickForMe}>
+                        ✦ Pick for me
+                      </button>
+                    }
+                  />
+
+                  {railDefs
+                    .filter((r) => !r.filterScope || r.filterScope.includes(activeTab))
+                    .map((rail, idx) => (
+                      <div key={rail.id}>
+                        <StreamRail
+                          title={rail.title}
+                          items={feeds[rail.id] || []}
+                          ranked={rail.ranked}
+                          onSelect={openDetail}
+                          onViewAll={rail.pageLoader ? () => openGrid(rail.title, rail.pageLoader!) : undefined}
+                        />
+                        {idx === 3 && (
+                          <section className="sRailSection">
+                            <div className="sRailHead">
+                              <div className="sRailLeft">
+                                <h2>Popular Genres</h2>
+                              </div>
+                              <div className="sRailRight">
+                                <button
+                                  type="button"
+                                  className="sViewAll"
+                                  onClick={() => setNavView("categories")}
+                                >
+                                  View all →
+                                </button>
+                              </div>
+                            </div>
+                            <div className="sRailTrack">
+                              {GENRES.map((g) => (
+                                <button
+                                  key={g.id}
+                                  type="button"
+                                  className="genreCard"
+                                  style={{ background: g.color }}
+                                  onClick={() =>
+                                    openGrid(g.label, (p) =>
+                                      g.type === "anime"
+                                        ? discoverAnimeGenre(g.animeGenre || "Action", p)
+                                        : discoverTmdbGenre(g.type, g.genreId || 28, p)
+                                    )
+                                  }
+                                >
+                                  <span>{g.label}</span>
+                                </button>
+                              ))}
+                            </div>
+                          </section>
+                        )}
+                      </div>
+                    ))}
+                </div>
+              )}
+            </>
           )}
-        </section>
+        </main>
       )}
 
-      <footer>
-        <div className="footerBrand">
-          STREAMVAULT<span>.</span>
+      {/* Detail Modal */}
+      {modalItem && (
+        <div className="modalBackdrop" onClick={() => setModalItem(null)}>
+          <div className="modalCard" onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="modalClose" aria-label="Close" onClick={() => setModalItem(null)}>
+              ✕
+            </button>
+            <div className="modalHero">
+              {backdropSrc(modalItem, "w780") && (
+                <img src={backdropSrc(modalItem, "w780")} alt={modalItem.title} />
+              )}
+              <div className="modalHeroScrim" />
+            </div>
+            <div className="modalBody">
+              <div className="modalPoster">
+                {posterSrc(modalItem) ? (
+                  <img src={posterSrc(modalItem)} alt={modalItem.title} />
+                ) : (
+                  <div className="sNoPoster">{modalItem.title}</div>
+                )}
+              </div>
+              <div className="modalInfo">
+                <h2>{modalItem.title}</h2>
+                <div className="sMeta">
+                  {typeof modalItem.voteAverage === "number" && modalItem.voteAverage > 0 && (
+                    <>
+                      <span className="sStar">★ {modalItem.voteAverage.toFixed(1)}</span>
+                      <span>·</span>
+                    </>
+                  )}
+                  <span>{year(modalItem.date)}</span>
+                  <span>·</span>
+                  <span>{typeLabel(modalItem.mediaType)}</span>
+                  {modalItem.originalTitle && modalItem.originalTitle !== modalItem.title && (
+                    <>
+                      <span>·</span>
+                      <span>{modalItem.originalTitle}</span>
+                    </>
+                  )}
+                </div>
+                <p className="modalOverview">
+                  {modalLoading && !modalItem.overview
+                    ? "Loading synopsis…"
+                    : modalItem.overview || "No synopsis available."}
+                </p>
+                <div className="modalActions">
+                  <Link
+                    className="modalPlayBtn"
+                    href={`/watch?t=${modalItem.mediaType}&i=${modalItem.id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    ▶ Play Now
+                  </Link>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
-        <p>Curated cinema, television, and anime discovery.</p>
-        <div className="tmdbNotice">Metadata powered by TMDB &amp; MyAnimeList.</div>
-        <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer">
-          THE MOVIE DATABASE ↗
-        </a>
-      </footer>
-    </main>
+      )}
+
+      {/* Floating Glassmorphic Bottom Nav */}
+      <nav className="bottomDock" aria-label="Primary Navigation">
+        <div className="dockPill">
+          <button
+            type="button"
+            className={navView === "home" ? "active" : ""}
+            onClick={() => {
+              setNavView("home");
+              setGridView(null);
+            }}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z" />
+            </svg>
+            <span>Home</span>
+          </button>
+          <button
+            type="button"
+            className={navView === "categories" ? "active" : ""}
+            onClick={() => setNavView("categories")}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="3" width="8" height="8" rx="2" />
+              <rect x="13" y="3" width="8" height="8" rx="2" />
+              <rect x="3" y="13" width="8" height="8" rx="2" />
+              <rect x="13" y="13" width="8" height="8" rx="2" />
+            </svg>
+            <span>Categories</span>
+          </button>
+          <button
+            type="button"
+            className={navView === "search" ? "active" : ""}
+            onClick={() => {
+              setNavView("search");
+              setTimeout(() => searchInputRef.current?.focus(), 60);
+            }}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m16 16 4 4" />
+            </svg>
+            <span>Search</span>
+          </button>
+        </div>
+      </nav>
+    </div>
   );
 }

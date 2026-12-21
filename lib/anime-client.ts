@@ -136,3 +136,30 @@ export async function verifyAnime(malId: number): Promise<AnimeItem | null> {
   const data = await queryAniList(gql, { idMal: malId });
   return normalizeAnime(data.Media);
 }
+
+export async function discoverAnimeGenre(
+  genre: string,
+  page = 1
+): Promise<{ results: AnimeItem[]; page: number; totalPages: number; totalResults: number }> {
+  const gql = `
+    query ($page: Int, $genre: String) {
+      Page(page: $page, perPage: 20) {
+        pageInfo { currentPage lastPage total }
+        media(type: ANIME, isAdult: false, genre: $genre, sort: [POPULARITY_DESC]) {
+          ${MEDIA_FIELDS}
+        }
+      }
+    }
+  `;
+  const data = await queryAniList(gql, { page, genre });
+  const pageData = data.Page;
+  const results = (pageData.media ?? [])
+    .map(normalizeAnime)
+    .filter((item: AnimeItem | null): item is AnimeItem => item !== null);
+  return {
+    results,
+    page: pageData.pageInfo?.currentPage || page,
+    totalPages: Math.min(500, pageData.pageInfo?.lastPage || 1),
+    totalResults: pageData.pageInfo?.total || results.length
+  };
+}

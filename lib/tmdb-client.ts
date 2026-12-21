@@ -115,3 +115,23 @@ export async function verifyTmdb(id: number, type: MediaType) {
     numberOfSeasons: d.number_of_seasons as number | undefined
   };
 }
+
+export async function discoverTmdbGenre(
+  type: MediaType,
+  genreId: number,
+  page = 1
+): Promise<{ results: TmdbItem[]; page: number; totalPages: number; totalResults: number }> {
+  const safePage = Math.max(1, Math.min(500, page));
+  const data = await tmdbGet(
+    `/discover/${type}?with_genres=${genreId}&sort_by=popularity.desc&include_adult=false&language=en-US&page=${safePage}`
+  );
+  const results = (data.results ?? [])
+    .map((item: Record<string, any>) => normalizeTmdbItem(item, type))
+    .filter((item: TmdbItem | null): item is TmdbItem => item !== null);
+  return {
+    results,
+    page: safePage,
+    totalPages: Math.min(500, Number(data.total_pages) || 1),
+    totalResults: Number(data.total_results) || results.length
+  };
+}
