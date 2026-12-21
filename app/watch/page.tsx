@@ -16,6 +16,15 @@ function PlayerFrame() {
 
   const isValid = (type === "movie" || type === "tv") && !!id && /^\d+$/.test(id);
 
+  // Block any script-triggered popup windows on the host page
+  useEffect(() => {
+    const originalOpen = window.open;
+    window.open = () => null;
+    return () => {
+      window.open = originalOpen;
+    };
+  }, []);
+
   useEffect(() => {
     if (!isValid || type !== "tv" || !id) return;
     let active = true;
@@ -84,6 +93,8 @@ function PlayerFrame() {
       <iframe
         className="fullPlayerFrame"
         src={embedSrc}
+        sandbox="allow-scripts allow-same-origin allow-forms allow-presentation allow-encrypted-media"
+        allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
         allowFullScreen
         referrerPolicy="no-referrer"
         title="Stream Player"
