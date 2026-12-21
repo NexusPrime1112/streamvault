@@ -1,3 +1,11 @@
 import type { NextConfig } from "next";
-const nextConfig: NextConfig = {};
+
+const isGithubActions = process.env.GITHUB_ACTIONS === "true";
+
+const nextConfig: NextConfig = {
+  output: "export",
+  images: { unoptimized: true },
+  basePath: isGithubActions ? "/streamvault" : ""
+};
+
 export default nextConfig;

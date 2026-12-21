@@ -1,24 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-
-type Result = {
-  id: number;
-  mediaType: "movie" | "tv";
-  title: string;
-  originalTitle?: string;
-  date: string;
-  overview: string;
-  posterPath: string | null;
-  backdropPath: string | null;
-  language?: string;
-  popularity?: number;
-  voteAverage?: number;
-  voteCount?: number;
-};
-
-type BrowseCategory = "trending" | "popular" | "top_rated" | "now_playing" | "upcoming";
-type MediaFilter = "all" | "movie" | "tv";
+import { TmdbItem as Result } from "@/lib/tmdb";
+import { BrowseCategory, MediaFilter, discoverTmdb, searchTmdb, verifyTmdb } from "@/lib/tmdb-client";
 
 const ROWS: { id: BrowseCategory; title: string; ranked?: boolean }[] = [
   { id: "trending", title: "Trending Right Now", ranked: true },
@@ -201,13 +185,10 @@ export default function Home() {
       setError("");
       try {
         const responses = await Promise.all(
-          ROWS.map((row) =>
-            fetch(`/api/discover?category=${row.id}&type=${browseType}&page=1`).then(async (res) => {
-              const data = await res.json();
-              if (!res.ok) throw new Error(data.error || `Failed to load ${row.title}`);
-              return [row.id, data.results || []] as [BrowseCategory, Result[]];
-            })
-          )
+          ROWS.map(async (row) => {
+            const data = await discoverTmdb(row.id, browseType, 1);
+            return [row.id, data.results || []] as [BrowseCategory, Result[]];
+          })
         );
         if (!active) return;
         const nextFeeds = Object.fromEntries(responses) as Record<BrowseCategory, Result[]>;
@@ -244,9 +225,7 @@ export default function Home() {
     setBrowseLoading(true);
     setError("");
     try {
-      const res = await fetch(`/api/discover?category=${cat}&type=${browseType}&page=1`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not load category.");
+      const data = await discoverTmdb(cat, browseType, 1);
       setBrowseItems(data.results || []);
       setBrowsePage(data.page || 1);
       setBrowseTotalPages(data.totalPages || 1);
@@ -271,9 +250,7 @@ export default function Home() {
     const nextPage = browsePage + 1;
     setBrowseLoadingMore(true);
     try {
-      const res = await fetch(`/api/discover?category=${expandedCategory}&type=${browseType}&page=${nextPage}`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not load more results.");
+      const data = await discoverTmdb(expandedCategory, browseType, nextPage);
       setBrowseItems((prev) => {
         const seen = new Set(prev.map((p) => `${p.mediaType}-${p.id}`));
         const next = (data.results || []).filter((item: Result) => !seen.has(`${item.mediaType}-${item.id}`));
@@ -320,9 +297,7 @@ export default function Home() {
     setCopied(false);
     setIdCopied(false);
     try {
-      const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Search failed.");
+      const data = await searchTmdb(q);
       setResults(data.results || []);
       if (!data.results?.length) setError("No movie or TV results found. Try another title or spelling.");
     } catch (e: any) {
@@ -349,9 +324,7 @@ export default function Home() {
     setIdCopied(false);
     setTimeout(() => verifyRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
     try {
-      const res = await fetch(`/api/verify?id=${item.id}&type=${item.mediaType}`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not verify this result.");
+      const data = await verifyTmdb(item.id, item.mediaType);
       setVerified({ ...item, ...data });
     } catch (e: any) {
       setError(e.message || "Verification failed.");
